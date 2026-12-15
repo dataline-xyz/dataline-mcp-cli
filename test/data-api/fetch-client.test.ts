@@ -78,6 +78,31 @@ describe("FetchDataApiClient", () => {
     } satisfies Partial<DataApiError>);
   });
 
+  it("reports gateway errors without a JSON envelope as HTTP failures", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        new Response("<html><body>502 Bad Gateway</body></html>", {
+          status: 502,
+          headers: { "content-type": "text/html", "x-request-id": "gateway-request" },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ error: "Too Many Requests" }, 429));
+    const client = createClient(fetch);
+
+    await expect(client.get("/first")).rejects.toMatchObject({
+      code: "dataline_api_http_502",
+      retryable: true,
+      status: 502,
+      requestId: "gateway-request",
+    } satisfies Partial<DataApiError>);
+    await expect(client.get("/second")).rejects.toMatchObject({
+      code: "dataline_api_http_429",
+      retryable: true,
+      status: 429,
+    } satisfies Partial<DataApiError>);
+  });
+
   it("rejects invalid envelopes and oversized responses", async () => {
     const invalidFetch = vi
       .fn<typeof globalThis.fetch>()

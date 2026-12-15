@@ -66,12 +66,13 @@ export class FetchDataApiClient implements DataApiClient {
     const response = await this.#sendWithAuthRecovery(url, request.method, body, requestId);
 
     const upstreamRequestId = response.headers.get("x-request-id") ?? requestId;
+    if (!response.ok) {
+      const payload = await readErrorPayload(response, this.#maxResponseBytes, upstreamRequestId);
+      throw errorFromResponse(response.status, payload, upstreamRequestId);
+    }
+
     const payload = await readJson(response, this.#maxResponseBytes, upstreamRequestId);
     const envelope = asEnvelope(payload);
-
-    if (!response.ok) {
-      throw errorFromResponse(response.status, envelope, upstreamRequestId);
-    }
     if (!isSuccessCode(envelope.code)) {
       if (hasData(envelope.data)) {
         return {
@@ -246,6 +247,24 @@ async function readJson(response: Response, maxBytes: number, requestId: string)
       requestId,
       cause: error,
     });
+  }
+}
+
+// Error responses can come from a gateway or proxy rather than the Data API itself, so a body
+// that is not JSON or not an envelope must not hide the HTTP status.
+async function readErrorPayload(
+  response: Response,
+  maxBytes: number,
+  requestId: string,
+): Promise<ApiEnvelope> {
+  try {
+    const payload = await readJson(response, maxBytes, requestId);
+    return isRecord(payload) ? payload : {};
+  } catch (error) {
+    if (error instanceof DataApiError && error.code === "dataline_api_invalid_json") {
+      return {};
+    }
+    throw error;
   }
 }
 
